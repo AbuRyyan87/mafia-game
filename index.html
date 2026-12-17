@@ -125,7 +125,7 @@ function onMsg(t,buf){
 function mk(url,opts){
   const c=mqtt.connect(url,Object.assign({clientId:'mf_'+rid(12),reconnectPeriod:2500,connectTimeout:7000,keepalive:30,clean:true},opts));
   c.on('message',onMsg);
-  c.on('connect',()=>{c.subscribe(topic('#'),{qos:1});netState();if(S.mode==='player')setTimeout(sendMe,50);if(S.mode==='host'&&H)c.publish(topic('h'),JSON.stringify(H),{qos:1,retain:true})});
+  c.on('connect',()=>{c.subscribe(topic('#'),{qos:1});netState();if((S.mode==='player'||(S.mode==='host'&&S.play)))setTimeout(sendMe,50);if(S.mode==='host'&&H)c.publish(topic('h'),JSON.stringify(H),{qos:1,retain:true})});
   c.on('close',netState);c.on('offline',netState);
   c.on('error',()=>{});
   return c;
@@ -140,7 +140,7 @@ function closeAll(){clients.forEach(c=>{try{c.end(true)}catch(e){}});clients=[];
 
 async function connectHost(c){
   closeAll();code=c;
-  clients=BROKERS.map(u=>mk(u,{}));
+  clients=BROKERS.map(u=>mk(u,S.play?{will:{topic:topic('o/'+S.pid),payload:'0',qos:1,retain:true}}:{}));
 }
 async function connectPlayer(c){
   closeAll();code=c;
@@ -162,7 +162,7 @@ function pub(t,obj,retain=true){
   const s=obj==null?'':JSON.stringify(obj);
   clients.forEach(c=>{if(c.connected)c.publish(topic(t),s,{qos:1,retain})});
 }
-function sendMe(){if(S.mode!=='player'||!code)return;pub('p/'+S.pid,{n:S.name,a:myAct});pub('o/'+S.pid,1)}
+function sendMe(){if(!(S.mode==='player'||(S.mode==='host'&&S.play))||!code)return;players[S.pid]=Object.assign(players[S.pid]||{},{pid:S.pid,n:S.name,a:myAct,on:true});poke();pub('p/'+S.pid,{n:S.name,a:myAct});pub('o/'+S.pid,1)}
 
 // ================= state =================
 let S=Object.assign({},LS.get('me')||{});
@@ -234,7 +234,7 @@ function until(cond,ms){
 }
 const STOP={};
 function guard(){if(aborted)throw STOP}
-function push(){if(S.mode!=='host')return;pub('h',H);LS.set('host',{code,H});render()}
+function push(){if(S.mode!=='host')return;hostState=H;pub('h',H);LS.set('host',{code,H});render()}
 async function say(t,clips){guard();H.msg=t;push();await narrate(t,clips);guard()}
 async function pause(ms){guard();await until(()=>false,ms);guard()}
 const alive=()=>H.P.filter(p=>p.a);
@@ -404,9 +404,12 @@ function viewHome(){
     </form>
   </div>
   <div class="panel">
-    <h2>جوال الطاولة</h2>
-    <p class="mute">هالجوال بيكون الراوي: بيوزّع الكروت وبيحكي بالصوت. حطّه بالنص وعلّي الصوت.</p>
-    <div class="row"><button id="mkhost" class="ghost">أنا الراوي — افتح لعبة جديدة</button>
+    <h2>افتح لعبة جديدة</h2>
+    <p class="mute">جوالك بيصير الراوي: بيوزّع الكروت وبيحكي بالصوت، وأنت بتلعب معهم عادي. علّي الصوت.</p>
+    <label for="nmh">اسمك</label>
+    <input id="nmh" maxlength="20" autocomplete="nickname" value="${esc(S.name||'')}" placeholder="مثلا: أبو خالد">
+    <label class="chk"><input type="checkbox" id="hplay" ${S.play===false?'':'checked'}> أنا بلعب كمان (مش بس راوي)</label>
+    <div class="row" style="margin-top:8px"><button id="mkhost" class="ghost">افتح اللعبة — أنا الراوي</button>
     ${saved?.code&&saved.H?.ph&&saved.H.ph!=='lobby'?`<button id="resume" class="ghost">كمّل لعبة ${esc(saved.code)}</button>`:''}</div>
   </div>
   ${status?`<p class="err">${esc(status)}</p>`:''}
@@ -463,6 +466,13 @@ function viewHost(){
   }else{
     tail=`<div class="row" style="margin-top:16px">${running&&H.ph==='talk'&&!H.t0?`<button id="tmr" class="red">شغّل المؤقت (${Math.round(H.tl/60000)} د)</button>`:''}${running?`<button id="skip">${skipLbl}</button>`:`<button id="cont" class="red">كمّل اللعبة</button>`}<button id="rep" class="ghost">أعد الجملة</button><button id="stop" class="ghost">أنهِ اللعبة</button></div>`;
   }
+  if(S.play&&H.P.some(p=>p.i===S.pid)){
+    const ctl=H.ph==='end'?`<div class="row" style="margin-top:10px"><button id="again" class="red">جولة جديدة</button><button id="leave" class="ghost">خروج</button></div>`
+      :`<div class="row" style="margin-top:10px">${running&&H.ph==='talk'&&!H.t0?`<button id="tmr" class="red">شغّل المؤقت (${Math.round(H.tl/60000)} د)</button>`:''}${running?`<button id="skip">${skipLbl}</button>`:`<button id="cont" class="red">كمّل اللعبة</button>`}</div>
+      <details style="margin-top:8px"><summary class="mute small">خيارات الراوي</summary><div class="row" style="margin-top:8px"><button id="rep" class="ghost">أعد الجملة</button><button id="stop" class="ghost">أنهِ اللعبة</button></div></details>`;
+    return `<div class="panel" style="margin-top:0"><div class="top"><span class="phase">${phaseName()}</span><span class="mute small">الراوي · <b dir="ltr">${esc(code)}</b></span></div>
+      <p style="margin:10px 0 0;font-weight:700">${esc(H.msg)}</p>${wt?`<p class="mute small" style="margin:4px 0 0">${wt}</p>`:''}${status?`<p class="err">${esc(status)}</p>`:''}${ctl}</div>`+viewPlayer(true);
+  }
   const mx=H.vt?Math.max(1,...H.vt.map(x=>x.c)):1;
   const vt=H.vt&&H.ph!=='night'?`<div class="panel"><h3>${H.vs===2?'نتيجة الجولة الأولى':'نتيجة التصويت'}</h3>${H.vt.map(v=>`<div style="margin-top:8px"><div class="top"><span>${esc(v.n)}</span><b>${v.c}</b></div><div class="bar" style="width:${v.c/mx*100}%"></div></div>`).join('')}</div>`:'';
   return `${top}
@@ -478,9 +488,9 @@ function viewHost(){
 function targetsHTML(list,k){
   return `<div class="targets">${list.map(p=>`<button data-k="${esc(k)}" data-x="${esc(p.i)}" class="${picked[k]===p.i?'sel':''}">${esc(p.n)}</button>`).join('')}</div>`;
 }
-function viewPlayer(){
-  const head=`<div class="top"><h2>المافيا</h2><span class="mute small">${esc(S.name)} · <b dir="ltr">${esc(code)}</b></span></div>`;
-  const leave=`<div class="row" style="margin-top:20px"><button id="leave" class="ghost">خروج من اللعبة</button></div>`;
+function viewPlayer(embedded){
+  const head=embedded?'':`<div class="top"><h2>المافيا</h2><span class="mute small">${esc(S.name)} · <b dir="ltr">${esc(code)}</b></span></div>`;
+  const leave=embedded?'':`<div class="row" style="margin-top:20px"><button id="leave" class="ghost">خروج من اللعبة</button></div>`;
   const G=hostState;
   if(!G)return head+`<div class="panel"><p>دخلت يا <b>${esc(S.name)}</b>. بانتظار جوال الراوي…</p><p class="mute small">تأكد إن الكود صح، وإن الراوي فاتح اللعبة.</p></div>${leave}`;
   const me=Array.isArray(G.P)?G.P.find(p=>p.i===S.pid):null;
@@ -583,7 +593,11 @@ document.addEventListener('click',async e=>{
   const id=b.id;
   if(b.dataset.k){act(b.dataset.k,b.dataset.x);return}
   switch(id){
-    case 'mkhost':unlockVoice();unlockAudio();becomeHost(rid(4,'ABCDEFGHJKMNPQRSTUVWXYZ23456789'));break;
+    case 'mkhost':{
+      const play=$('hplay').checked,name=$('nmh').value.trim().slice(0,20);
+      if(play&&!name){status='اكتب اسمك لأنك رح تلعب معهم.';render();$('nmh')?.focus();break}
+      S.play=play;if(name)S.name=name;picked={};myAct=null;
+      unlockVoice();unlockAudio();becomeHost(rid(4,'ABCDEFGHJKMNPQRSTUVWXYZ23456789'));break}
     case 'resume':{unlockVoice();unlockAudio();const s=LS.get('host');becomeHost(s.code,s.H);break}
     case 'cont':{unlockVoice();unlockAudio();const ph=H.ph;run(ph==='cards'?'cards':ph==='night'?(H.r--,'night'):'talk');break}
     case 'start':startGame();break;
@@ -599,7 +613,7 @@ document.addEventListener('click',async e=>{
     case 'sdone':act(hostState.g+hostState.r+'sd');break;
     case 'leave':
       if(S.mode==='host'){stopEngine();pub('h',null);LS.set('host',null)}
-      if(S.mode==='player'){pub('p/'+S.pid,null);pub('o/'+S.pid,null)}
+      if((S.mode==='player'||(S.mode==='host'&&S.play))){pub('p/'+S.pid,null);pub('o/'+S.pid,null)}
       setTimeout(closeAll,400);
       S.mode='';save();H=null;picked={};myAct=null;status='';
       history.replaceState(null,'',location.pathname+location.search);render();break;
