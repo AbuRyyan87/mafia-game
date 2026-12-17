@@ -286,7 +286,8 @@ function until(cond,ms){
 const STOP={};
 function guard(){if(aborted)throw STOP}
 function push(){if(S.mode!=='host')return;hostState=H;pub('h',H);LS.set('host',{code,H});render()}
-async function say(t,clips){guard();H.msg=t;push();await narrate(t,clips);guard()}
+let gen=0;
+async function say(t,clips){guard();const g=gen;H.msg=t;push();await narrate(t,clips);if(g!==gen)throw STOP;guard()}
 async function pause(ms){guard();await until(()=>false,ms);guard()}
 const alive=()=>H.P.filter(p=>p.a);
 const byId=i=>H.P.find(p=>p.i===i);
@@ -426,7 +427,7 @@ async function discuss(){
   }else await say('تعادل بالأصوات، ما حدا طلع هالمرة.',['16_tie']);
   checkWin();
 }
-function stopEngine(){aborted=true;poke();try{speechSynthesis.cancel()}catch(e){}try{player.pause()}catch(e){}try{curSrc&&curSrc.stop()}catch(e){}}
+function stopEngine(){gen++;aborted=true;poke();try{speechSynthesis.cancel()}catch(e){}try{player.pause()}catch(e){}try{curSrc&&curSrc.stop()}catch(e){}}
 function toLobby(){stopEngine();H=newH();push()}
 
 // ================= player actions =================
@@ -507,6 +508,9 @@ function viewHost(){
     <div class="row" style="margin-top:16px"><button id="start" class="red" ${n<4?'disabled':''}>وزّع الكروت وابدأ</button><button id="leave" class="ghost">خروج</button></div>`;
   }
   const P=H.P.map(p=>({n:p.n,a:p.a,off:!isOnline(p.i)}));
+  const late=lobbyPlayers().filter(p=>!H.P.some(x=>x.i===p.pid));
+  const lateBox=late.length&&H.ph!=='end'?`<div class="panel" style="border-color:var(--red)"><b>دخلوا بعد التوزيع:</b> ${late.map(p=>esc(p.n)).join('، ')}
+    ${H.ph==='cards'?`<div class="row" style="margin-top:10px"><button id="redeal" class="red">أعد التوزيع مع الكل (${lobbyPlayers().length})</button></div>`:'<p class="mute small" style="margin:6px 0 0">رح ياخدوا كروت بالجولة الجاية.</p>'}</div>`:'';
   let wt='';
   if(H.ph==='cards'){const ready=H.P.filter(p=>pAct(p.i)?.k===H.g+'c').length;wt=`جاهزين: ${ready} من ${H.P.length}`}
   if(H.ph==='vote'){const k=H.g+(H.vs===2?'w':'v')+H.r;const v=alive().filter(p=>pAct(p.i)?.k===k).length;wt=`${H.vs===2?'الجولة الثانية (تأكيد)':'الجولة الأولى'} · صوّتوا: ${v} من ${alive().length}`}
@@ -522,12 +526,12 @@ function viewHost(){
     const ctl=H.ph==='end'?`<div class="row" style="margin-top:10px"><button id="again" class="red">جولة جديدة</button><button id="leave" class="ghost">خروج</button></div>`
       :`<div class="row" style="margin-top:10px">${running&&H.ph==='talk'&&!H.t0?`<button id="tmr" class="red">شغّل المؤقت (${Math.round(H.tl/60000)} د)</button>`:''}${running?`<button id="skip">${skipLbl}</button>`:`<button id="cont" class="red">كمّل اللعبة</button>`}</div>
       <details style="margin-top:8px"><summary class="mute small">خيارات الراوي</summary><div class="row" style="margin-top:8px"><button id="rep" class="ghost">أعد الجملة</button><button id="stop" class="ghost">أنهِ اللعبة</button></div></details>`;
-    return `<div class="panel" style="margin-top:0"><div class="top"><span class="phase">${phaseName()}</span><span class="mute small">الراوي · <b dir="ltr">${esc(code)}</b></span></div>
+    return `<div class="panel" style="margin-top:0"><div class="top"><span class="phase">${phaseName()}</span><span class="mute small">الراوي · <b dir="ltr">${esc(code)}</b></span></div>${lateBox}
       <p style="margin:10px 0 0;font-weight:700">${esc(H.msg)}</p>${wt?`<p class="mute small" style="margin:4px 0 0">${wt}</p>`:''}${status?`<p class="err">${esc(status)}</p>`:''}${ctl}</div>`+viewPlayer(true);
   }
   const mx=H.vt?Math.max(1,...H.vt.map(x=>x.c)):1;
   const vt=H.vt&&H.ph!=='night'?`<div class="panel"><h3>${H.vs===2?'نتيجة الجولة الأولى':'نتيجة التصويت'}</h3>${H.vt.map(v=>`<div style="margin-top:8px"><div class="top"><span>${esc(v.n)}</span><b>${v.c}</b></div><div class="bar" style="width:${v.c/mx*100}%"></div></div>`).join('')}</div>`:'';
-  return `${top}
+  return `${top}${lateBox}
   <div class="panel"><div class="say">${esc(H.msg)}</div>
   ${H.ph==='talk'?`<div class="code" id="clock" style="font-size:44px">--:--</div>${H.t0?'':'<p class="mute" style="text-align:center">المؤقت واقف. شغّله لما تحب، أو ابدأ التصويت مباشرة.</p>'}`:''}
   ${wt?`<p class="mute" style="text-align:center">${wt}</p>`:''}</div>
@@ -547,10 +551,11 @@ function viewPlayer(embedded){
   if(!G)return head+`<div class="panel"><p>دخلت يا <b>${esc(S.name)}</b>. بانتظار جوال الراوي…</p><p class="mute small">تأكد إن الكود صح، وإن الراوي فاتح اللعبة.</p></div>${leave}`;
   const me=Array.isArray(G.P)?G.P.find(p=>p.i===S.pid):null;
   if(G.ph!=='lobby'&&!me){
-    const seats=G.P.filter(p=>!isOnline(p.i));
-    return head+`<div class="panel"><p>اللعبة بلّشت. إذا كنت معهم وانقطع جوالك أو فتحت الرابط من جديد، اضغط على اسمك لترجع لمكانك:</p>
-      <div class="targets">${(seats.length?seats:G.P).map(p=>`<button data-claim="${esc(p.i)}">${esc(p.n)}</button>`).join('')}</div>
-      <p class="mute small" style="margin-top:10px">إذا ما كنت باللعبة، استنى الجولة الجاية.</p></div>${leave}`;
+    return head+`<div class="panel"><h3>دخلت بعد توزيع الكروت</h3>
+      <p>اسمك <b>${esc(S.name)}</b> مش بين اللاعبين اللي انوزعتلهم كروت. اطلب من الراوي يضغط <b>"أعد التوزيع"</b> لتدخل معهم، أو استنى الجولة الجاية.</p></div>
+      <details class="panel"><summary class="mute small">كنت باللعبة واسمك مكتوب بشكل مختلف؟</summary>
+      <p class="mute small">اضغط على اسمك لترجع لمكانك:</p>
+      <div class="targets">${G.P.map(p=>`<button data-claim="${esc(p.i)}">${esc(p.n)}</button>`).join('')}</div></details>${leave}`;
   }
   if(G.ph==='lobby'||!me){
     return head+`<div class="panel"><p>${G.ph==='lobby'?`أنت باللعبة يا <b>${esc(S.name)}</b>. استنى الراوي يوزّع الكروت.`:'اللعبة بلّشت بدونك. استنى الجولة الجاية.'}</p>${chipList(lobbyPlayers())}</div>${leave}`;
@@ -661,6 +666,7 @@ document.addEventListener('click',async e=>{
     case 'resume':{unlockVoice();unlockAudio();const s=LS.get('host');becomeHost(s.code,s.H);break}
     case 'cont':{unlockVoice();unlockAudio();const ph=H.ph;run(ph==='cards'?'cards':ph==='night'?(H.r--,'night'):'talk');break}
     case 'start':startGame();break;
+    case 'redeal':if(H?.ph==='cards'){stopEngine();unlockVoice();unlockAudio();b.disabled=true;setTimeout(startGame,400)}break;
     case 'skip':skip=true;poke();break;
     case 'tmr':if(H?.ph==='talk'&&!H.t0){H.t0=Date.now();push();poke()}break;
     case 'rep':if(H?.msg){speechSynthesis?.cancel?.();speak(H.msg)}break;
