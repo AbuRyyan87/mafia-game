@@ -93,8 +93,8 @@ const LS={get(k){try{return JSON.parse(localStorage.getItem('mafia.'+k))}catch(e
 
 const ROLES={
   m:{rk:'A',su:'♠',red:0,nm:'المافيا',d:'كل ليلة بتختار مع جماعتك مين يطلع من اللعبة. خبّي حالك بالنهار.'},
-  b:{rk:'K',su:'♠',red:0,nm:'شيخ المافيا',d:'أنت زعيم المافيا. بتصحى مع المافيا، وإذا اختلفتوا اختيارك هو اللي بيمشي. وإذا الشيخ كشفك، الجوال بيقلّه إنك مو مافيا.'},
-  s:{rk:'K',su:'♥',red:1,nm:'الشيخ',d:'كل ليلة بتأشّر على لاعب، والجوال بيقلّك إذا هو مافيا أو لا.'},
+  b:{rk:'K',su:'♠',red:0,nm:'شيخ المافيا',d:'أنت زعيم المافيا. بتصحى مع المافيا وبتختار معهم. وإذا الشيخ سأل عنك، الجوال بيقلّه إنك مواطن صالح.'},
+  s:{rk:'K',su:'♥',red:1,nm:'الشيخ',d:'كل ليلة بتسأل عن لاعب، والجوال بيقلّك إذا هو مافيا أو مواطن صالح.'},
   g:{rk:'Q',su:'♦',red:1,nm:'البنت',d:'كل ليلة بتختار لاعب تحميه. إذا المافيا اختارته، بيضل عايش.'},
   c:{nm:'مواطن',d:'ما عندك قدرة بالليل. ناقش وصوّت وحاول تكشف المافيا.'}
 };
@@ -292,8 +292,7 @@ async function roleStep(r,open,close,key,after,clips){
   let pick=null;
   if(actors.length){
     await until(()=>actors.every(p=>pAct(p.i)?.k===key));guard();
-    const boss=actors.find(p=>p.r==='b'),bp=boss&&pAct(boss.i);
-    pick=bp?.k===key&&bp.x?bp.x:majority(actors.map(p=>pAct(p.i)).filter(a=>a?.k===key).map(a=>a.x));
+    pick=majority(actors.map(p=>pAct(p.i)).filter(a=>a?.k===key).map(a=>a.x));
     if(after)await after(pick,actors);
   }else await pause(7000+Math.random()*5000); // dead role: fake a turn so nobody can tell
   H.st='';H.sr=null;push();
@@ -414,7 +413,7 @@ function viewHome(){
   </div>
   ${status?`<p class="err">${esc(status)}</p>`:''}
   <details class="panel"><summary><b>القواعد باختصار</b></summary>
-    <p><b>المافيا (آص ♠):</b> بالليل بيختاروا ضحية.<br><b>الشيخ (شايب ♥):</b> بيكشف لاعب كل ليلة.<br><b>البنت (بنت ♦):</b> بتحمي لاعب كل ليلة.<br><b>شيخ المافيا (شايب ♠):</b> زعيم المافيا. قراره بيمشي بالليل، والشيخ ما بيقدر يكشفه.<br><b>المواطن (أرقام):</b> بيناقش وبيصوّت.</p>
+    <p><b>المافيا (آص ♠):</b> بالليل بيختاروا ضحية.<br><b>الشيخ (شايب ♥):</b> كل ليلة بيسأل عن لاعب: مافيا أو مواطن صالح.<br><b>البنت (بنت ♦):</b> بتحمي لاعب كل ليلة.<br><b>شيخ المافيا (شايب ♠):</b> زعيم المافيا. إذا الشيخ سأل عنه، بيطلعله مواطن صالح.<br><b>المواطن (أرقام):</b> بيناقش وبيصوّت.</p>
     <p><b>التصويت على جولتين:</b> بالأولى كل واحد بيصوّت على مين بيشك فيه. الأكثر أصوات بيصيروا مرشحين، وبالجولة الثانية منصوّت مرة ثانية للتأكيد، واللي بياخد الأكثر بيطلع.</p>
     <p>المواطنين بيربحوا إذا طلّعوا كل المافيا. المافيا بتربح إذا صار عددها مثل عدد الباقيين.</p>
   </details>`;
@@ -514,13 +513,13 @@ function viewPlayer(embedded){
     if(G.st&&(G.st===r||(G.st==='m'&&isMaf(r)))){
       if(r==='s'&&G.sr&&G.sr.r===G.r){
         const done=myAct?.k===G.g+G.r+'sd';
-        body=`<div class="res" style="background:${G.sr.m?'var(--red)':'#1d6b4f'}">${esc(G.sr.n)}: ${G.sr.m?'مافيا':'مو مافيا'}</div>
+        body=`<div class="res" style="background:${G.sr.m?'var(--red)':'#1d6b4f'}">${esc(G.sr.n)}: ${G.sr.m?'مافيا':'لا، مش مافيا. مواطن صالح'}</div>
         <div class="row" style="margin-top:14px"><button id="sdone" ${done?'disabled':''}>${done?'سكّر عيونك':'تمام، سكّرت عيوني'}</button></div>`;
       }else{
         const list=isMaf(r)?G.P.filter(p=>p.a&&!isMaf(p.r)):r==='g'?G.P.filter(p=>p.a):others;
-        const q=isMaf(r)?'مين بدكم تطلّعوا؟':r==='g'?'مين بدك تحمي؟':'مين بدك تكشف؟';
+        const q=isMaf(r)?'مين بدكم تطلّعوا؟':r==='g'?'مين بدك تحمي؟':'مين بدك تسأل عنه؟';
         body=`<div class="panel"><h2>${q}</h2>${mates.length?`<p class="mute">جماعتك: ${mates.map(esc).join('، ')}. اتفقوا بالإشارة.</p>`:''}${targetsHTML(list,k)}
-        ${picked[k]?`<p class="mute" style="margin-top:10px">${isMaf(r)&&mates.length?(G.P.some(p=>p.r==='b'&&p.a)?'لازم كل المافيا يختاروا. إذا اختلفتوا، اختيار شيخ المافيا بيمشي.':'لازم كل المافيا يختاروا. إذا اختلفتوا، الأكثر بيمشي.'):'اخترت. بتقدر تغيّر قبل ما الراوي يكمل.'}</p>`:''}</div>`;
+        ${picked[k]?`<p class="mute" style="margin-top:10px">${isMaf(r)&&mates.length?'لازم كل المافيا يختاروا. إذا اختلفتوا، الأكثر بيمشي.':'اخترت. بتقدر تغيّر قبل ما الراوي يكمل.'}</p>`:''}</div>`;
       }
     }else body=`<div class="dark"><div><h2>الليل</h2><p>سكّر عيونك ونزّل الجوال.</p></div></div>`;
   }else if(G.ph==='vote'){
