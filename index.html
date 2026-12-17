@@ -112,7 +112,7 @@ function onMsg(t,buf){
   const rest=t.slice((PFX+code+'/').length);
   let v=null;const s=buf.toString();
   if(s){try{v=JSON.parse(s)}catch(e){return}}
-  if(rest==='h'){hostState=v&&typeof v==='object'?v:null;if(S.mode==='player')render();return}
+  if(rest==='h'){hostState=v&&typeof v==='object'?v:null;if(S.mode==='player'){autoSeat();render()}return}
   const m=rest.match(/^(p|o)\/([a-z0-9]{6,16})$/);if(!m)return;
   const pid=m[2];
   if(m[1]==='p'){
@@ -172,6 +172,19 @@ let cfg=Object.assign({mafia:'auto',boss:true,sheikh:true,girl:true,reveal:true,
 let voiceOk=false,H=null,status='',cardOpen=false,myAct=null,picked={};
 
 function lobbyPlayers(){return Object.values(players).filter(p=>p.n&&p.on!==false).sort((a,b)=>a.n.localeCompare(b.n,'ar'))}
+const nameKey=x=>String(x||'').trim().replace(/\s+/g,' ').toLowerCase();
+// a player whose phone lost its id (new browser / cleared storage) gets their seat back
+function claimSeat(pid){
+  if(!pid||pid===S.pid)return;
+  pub('p/'+S.pid,null);pub('o/'+S.pid,null);
+  S.pid=pid;save();myAct=null;picked={};cardOpen=false;
+  connectPlayer(code);
+}
+function autoSeat(){
+  const G=hostState;if(!G||G.ph==='lobby'||!Array.isArray(G.P)||G.P.some(p=>p.i===S.pid))return;
+  const same=G.P.filter(p=>nameKey(p.n)===nameKey(S.name));
+  if(same.length===1)claimSeat(same[0].i);
+}
 const pAct=pid=>players[pid]?.a||null;
 const isOnline=pid=>players[pid]?.on!==false&&!!players[pid];
 
@@ -285,6 +298,8 @@ function mafiaCount(n){if(cfg.mafia!=='auto')return Math.max(1,Math.min(+cfg.maf
 function startGame(){
   const pl=lobbyPlayers();
   if(pl.length<4){status='لازم 4 لاعبين على الأقل.';render();return}
+  const nn=pl.map(p=>nameKey(p.n)),dup=pl.filter((p,i)=>nn.indexOf(nn[i])!==i).map(p=>p.n);
+  if(dup.length){status='في أكثر من لاعب بنفس الاسم: '+[...new Set(dup)].join('، ')+'. خلّي كل واحد يكتب اسم مختلف.';render();return}
   status='';unlockVoice();unlockAudio();
   const k=mafiaCount(pl.length),deck=[];
   for(let i=0;i<k;i++)deck.push(i===0&&cfg.boss?'b':'m');
@@ -531,6 +546,12 @@ function viewPlayer(embedded){
   const G=hostState;
   if(!G)return head+`<div class="panel"><p>دخلت يا <b>${esc(S.name)}</b>. بانتظار جوال الراوي…</p><p class="mute small">تأكد إن الكود صح، وإن الراوي فاتح اللعبة.</p></div>${leave}`;
   const me=Array.isArray(G.P)?G.P.find(p=>p.i===S.pid):null;
+  if(G.ph!=='lobby'&&!me){
+    const seats=G.P.filter(p=>!isOnline(p.i));
+    return head+`<div class="panel"><p>اللعبة بلّشت. إذا كنت معهم وانقطع جوالك أو فتحت الرابط من جديد، اضغط على اسمك لترجع لمكانك:</p>
+      <div class="targets">${(seats.length?seats:G.P).map(p=>`<button data-claim="${esc(p.i)}">${esc(p.n)}</button>`).join('')}</div>
+      <p class="mute small" style="margin-top:10px">إذا ما كنت باللعبة، استنى الجولة الجاية.</p></div>${leave}`;
+  }
   if(G.ph==='lobby'||!me){
     return head+`<div class="panel"><p>${G.ph==='lobby'?`أنت باللعبة يا <b>${esc(S.name)}</b>. استنى الراوي يوزّع الكروت.`:'اللعبة بلّشت بدونك. استنى الجولة الجاية.'}</p>${chipList(lobbyPlayers())}</div>${leave}`;
   }
@@ -630,6 +651,7 @@ document.addEventListener('click',async e=>{
   const b=e.target.closest('button');if(!b)return;
   const id=b.id;
   if(b.dataset.k){act(b.dataset.k,b.dataset.x);return}
+  if(b.dataset.claim){const n=hostState?.P?.find(p=>p.i===b.dataset.claim)?.n;if(n){S.name=n;save()}claimSeat(b.dataset.claim);return}
   switch(id){
     case 'mkhost':{
       const play=$('hplay').checked,name=$('nmh').value.trim().slice(0,20);
