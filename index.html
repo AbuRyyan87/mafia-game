@@ -93,11 +93,13 @@ const LS={get(k){try{return JSON.parse(localStorage.getItem('mafia.'+k))}catch(e
 
 const ROLES={
   m:{rk:'A',su:'♠',red:0,nm:'المافيا',d:'كل ليلة بتختار مع جماعتك مين يطلع من اللعبة. خبّي حالك بالنهار.'},
+  b:{rk:'K',su:'♠',red:0,nm:'شيخ المافيا',d:'أنت زعيم المافيا. بتصحى مع المافيا، وإذا اختلفتوا اختيارك هو اللي بيمشي. وإذا الشيخ كشفك، الجوال بيقلّه إنك مو مافيا.'},
   s:{rk:'K',su:'♥',red:1,nm:'الشيخ',d:'كل ليلة بتأشّر على لاعب، والجوال بيقلّك إذا هو مافيا أو لا.'},
   g:{rk:'Q',su:'♦',red:1,nm:'البنت',d:'كل ليلة بتختار لاعب تحميه. إذا المافيا اختارته، بيضل عايش.'},
   c:{nm:'مواطن',d:'ما عندك قدرة بالليل. ناقش وصوّت وحاول تكشف المافيا.'}
 };
 const roleName=r=>ROLES[r]?.nm||'';
+const isMaf=r=>r==='m'||r==='b';
 
 // ================= network (MQTT over WebSocket, public brokers) =================
 const qs=new URLSearchParams(location.search);
@@ -166,7 +168,7 @@ function sendMe(){if(S.mode!=='player'||!code)return;pub('p/'+S.pid,{n:S.name,a:
 let S=Object.assign({},LS.get('me')||{});
 if(!S.pid||!/^[a-z0-9]{6,16}$/.test(S.pid))S.pid=rid(10);
 const save=()=>LS.set('me',S);save();
-let cfg=Object.assign({mafia:'auto',sheikh:true,girl:true,reveal:true,talk:3,voice:true},LS.get('cfg')||{});
+let cfg=Object.assign({mafia:'auto',boss:true,sheikh:true,girl:true,reveal:true,talk:3,voice:true},LS.get('cfg')||{});
 let H=null,status='',cardOpen=false,myAct=null,picked={};
 
 function lobbyPlayers(){return Object.values(players).filter(p=>p.n&&p.on!==false).sort((a,b)=>a.n.localeCompare(b.n,'ar'))}
@@ -187,6 +189,26 @@ let arVoice=null;
 function pickVoice(){try{const vs=speechSynthesis.getVoices();arVoice=vs.find(v=>/^ar[-_]SA/i.test(v.lang))||vs.find(v=>/^ar/i.test(v.lang))||null}catch(e){}}
 if('speechSynthesis' in window){pickVoice();speechSynthesis.onvoiceschanged=pickVoice}
 function unlockVoice(){try{const u=new SpeechSynthesisUtterance(' ');u.volume=0;speechSynthesis.speak(u)}catch(e){}}
+// recorded narration: audio/<clip>.mp3, falls back to the phone's voice when missing
+const player=new Audio();player.preload='auto';
+function unlockAudio(){try{player.src='data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=';player.play().catch(()=>{})}catch(e){}}
+function playClip(c){
+  return new Promise(res=>{
+    let done=false;const fin=ok=>{if(!done){done=true;clearTimeout(tm);player.onended=player.onerror=null;res(ok)}};
+    const tm=setTimeout(()=>fin(true),20000);
+    player.onended=()=>fin(true);player.onerror=()=>fin(false);
+    player.src='audio/'+c+'.mp3';
+    player.play().catch(()=>fin(false));
+  });
+}
+async function narrate(t,clips){
+  if(cfg.voice&&clips&&clips.length){
+    let ok=true;
+    for(const c of clips){guard();if(!(await playClip(c))){ok=false;break}}
+    if(ok)return;
+  }
+  await speak(t);
+}
 function speak(t){
   if(!cfg.voice||!('speechSynthesis' in window))return wait(Math.min(7000,1200+t.length*55));
   return new Promise(res=>{
@@ -213,20 +235,21 @@ function until(cond,ms){
 const STOP={};
 function guard(){if(aborted)throw STOP}
 function push(){if(S.mode!=='host')return;pub('h',H);LS.set('host',{code,H});render()}
-async function say(t){guard();H.msg=t;push();await speak(t);guard()}
+async function say(t,clips){guard();H.msg=t;push();await narrate(t,clips);guard()}
 async function pause(ms){guard();await until(()=>false,ms);guard()}
 const alive=()=>H.P.filter(p=>p.a);
 const byId=i=>H.P.find(p=>p.i===i);
-const newH=()=>({ph:'lobby',r:0,st:'',P:[],msg:'',sr:null,dead:'',win:'',vt:null,t0:0,tl:0,g:rid(4)});
+const newH=()=>({ph:'lobby',r:0,st:'',P:[],msg:'',sr:null,dead:'',win:'',vt:null,vs:0,cand:null,t0:0,tl:0,g:rid(4)});
+const wasClip=r=>({m:'18_was_mafia',s:'19_was_sheikh',g:'20_was_girl',c:'21_was_citizen',b:'25_was_boss'})[r];
 
 function mafiaCount(n){if(cfg.mafia!=='auto')return Math.max(1,Math.min(+cfg.mafia,Math.floor((n-1)/2)));return n<=5?1:n<=8?2:n<=12?3:4}
 
 function startGame(){
   const pl=lobbyPlayers();
   if(pl.length<4){status='لازم 4 لاعبين على الأقل.';render();return}
-  status='';unlockVoice();
+  status='';unlockVoice();unlockAudio();
   const k=mafiaCount(pl.length),deck=[];
-  for(let i=0;i<k;i++)deck.push('m');
+  for(let i=0;i<k;i++)deck.push(i===0&&cfg.boss?'b':'m');
   if(cfg.sheikh)deck.push('s');if(cfg.girl)deck.push('g');
   while(deck.length<pl.length)deck.push('c');
   deck.length=pl.length;
@@ -239,7 +262,7 @@ async function run(from){
   try{
     if(from==='cards'){
       H.ph='cards';push();
-      await say('أهلا فيكم بلعبة المافيا. وزّعت الكروت. كل واحد يشوف كرته على جواله بدون ما حدا يشوف، وبعدين يضغط جاهز.');
+      await say('أهلا فيكم بلعبة المافيا. وزّعت الكروت. كل واحد يشوف كرته على جواله بدون ما حدا يشوف، وبعدين يضغط جاهز.',['01_welcome']);
       await until(()=>H.P.every(p=>pAct(p.i)?.k===H.g+'c'));guard();
       from='night';
     }
@@ -249,7 +272,7 @@ async function run(from){
       await discuss();
     }
     H.ph='end';H.st='';push();
-    await say(H.win==='c'?'مبروك للمواطنين! انكشفت كل المافيا والبلد رجعت آمنة.':'المافيا ربحت! سيطروا على البلد.');
+    await say(H.win==='c'?'مبروك للمواطنين! انكشفت كل المافيا والبلد رجعت آمنة.':'المافيا ربحت! سيطروا على البلد.',[H.win==='c'?'22_win_citizens':'23_win_mafia']);
   }catch(e){if(e!==STOP)console.error(e)}
   running=false;render();
 }
@@ -260,71 +283,94 @@ function majority(xs){
   const best=Object.keys(c).filter(k=>c[k]===top);
   return best[Math.random()*best.length|0];
 }
-async function roleStep(r,open,close,key,after){
-  if(!H.P.some(p=>p.r===r))return null;
-  const actors=alive().filter(p=>p.r===r);
+async function roleStep(r,open,close,key,after,clips){
+  const team=p=>r==='m'?isMaf(p.r):p.r===r;
+  if(!H.P.some(team))return null;
+  const actors=alive().filter(team);
   H.st=r;push();
-  await say(open);
+  await say(open,[clips[0]]);
   let pick=null;
   if(actors.length){
     await until(()=>actors.every(p=>pAct(p.i)?.k===key));guard();
-    pick=majority(actors.map(p=>pAct(p.i)).filter(a=>a?.k===key).map(a=>a.x));
+    const boss=actors.find(p=>p.r==='b'),bp=boss&&pAct(boss.i);
+    pick=bp?.k===key&&bp.x?bp.x:majority(actors.map(p=>pAct(p.i)).filter(a=>a?.k===key).map(a=>a.x));
     if(after)await after(pick,actors);
   }else await pause(7000+Math.random()*5000); // dead role: fake a turn so nobody can tell
   H.st='';H.sr=null;push();
-  await say(close);
+  await say(close,[clips[1]]);
   await pause(2200);
   return pick;
 }
 async function night(){
   H.r++;H.ph='night';H.st='';H.sr=null;H.dead='';H.vt=null;push();
-  await say(`الليلة رقم ${H.r}. الكل يسكّر عيونه.`);
+  await say(`الليلة رقم ${H.r}. الكل يسكّر عيونه.`,['02_night_start']);
   await pause(3500);
   const g=H.g+H.r;
-  const kill=await roleStep('m','المافيا تفتح عيونها، وتختار من الجوال مين بدها تطلّع من اللعبة.','المافيا تسكّر عيونها.',g+'m');
-  const saved=await roleStep('g','البنت تفتح عيونها، وتختار مين بدها تحمي الليلة.','البنت تسكّر عيونها.',g+'g');
+  const kill=await roleStep('m','المافيا تفتح عيونها، وتختار من الجوال مين بدها تطلّع من اللعبة.','المافيا تسكّر عيونها.',g+'m',null,['03_mafia_open','04_mafia_close']);
+  const saved=await roleStep('g','البنت تفتح عيونها، وتختار مين بدها تحمي الليلة.','البنت تسكّر عيونها.',g+'g',null,['05_girl_open','06_girl_close']);
   await roleStep('s','الشيخ يفتح عيونه، ويأشّر على لاعب ليعرف إذا هو مافيا.','الشيخ يسكّر عيونه.',g+'s',async(x,actors)=>{
     const t=byId(x);if(!t)return;
     H.sr={r:H.r,x,n:t.n,m:t.r==='m'?1:0};push();
     await until(()=>pAct(actors[0].i)?.k===g+'sd',25000);guard();
-  });
+  },['07_sheikh_open','08_sheikh_close']);
   const v=byId(kill);
   if(v&&v.a&&kill!==saved){v.a=0;H.dead=v.i}
 }
 function checkWin(){
-  const m=alive().filter(p=>p.r==='m').length,o=alive().length-m;
+  const m=alive().filter(p=>isMaf(p.r)).length,o=alive().length-m;
   if(m===0)H.win='c';else if(m>=o)H.win='m';
   return !!H.win;
 }
 async function dawn(){
   H.ph='day';H.st='';push();
-  await say('صباح الخير! الكل يفتح عيونه.');
-  if(H.dead){const v=byId(H.dead);await say(`للأسف، المافيا طلّعت ${v.n} من اللعبة.`+(cfg.reveal?` وكان ${roleName(v.r)}.`:''))}
-  else await say('الليلة ما حدا طلع من اللعبة.');
+  await say('صباح الخير! الكل يفتح عيونه.',['09_morning']);
+  if(H.dead){const v=byId(H.dead);await say(`للأسف، المافيا طلّعت ${v.n} من اللعبة.`+(cfg.reveal?` وكان ${roleName(v.r)}.`:''),['10_killed'].concat(cfg.reveal?[wasClip(v.r)]:[]))}
+  else await say('الليلة ما حدا طلع من اللعبة.',['11_nobody_died']);
   checkWin();
 }
+async function voteRound(key,cand){
+  // cand: ids allowed to receive votes (null = everyone alive). '0' = abstain.
+  await until(()=>alive().every(p=>pAct(p.i)?.k===key));guard();
+  const c={};
+  alive().forEach(p=>{const a=pAct(p.i);if(a?.k!==key||!a.x)return;
+    if(a.x==='0'){c['0']=(c['0']||0)+1;return}
+    if(byId(a.x)?.a&&(!cand||cand.includes(a.x)))c[a.x]=(c[a.x]||0)+1});
+  return c;
+}
+const tallyList=c=>Object.keys(c).filter(x=>x!=='0').map(x=>({n:byId(x).n,c:c[x]})).concat(c['0']?[{n:'امتناع',c:c['0']}]:[]).sort((a,b)=>b.c-a.c);
 async function discuss(){
   const mins=+cfg.talk||3;
-  H.ph='talk';H.t0=Date.now();H.tl=mins*60000;push();
-  await say(`وقت النقاش. عندكم ${mins===1?'دقيقة':mins===2?'دقيقتين':mins+' دقايق'}.`);
-  await until(()=>false,Math.max(3000,H.t0+H.tl-Date.now()));guard();
-  H.ph='vote';push();
-  await say('خلص النقاش. كل واحد يصوّت من جواله على مين بيشك فيه.');
-  const k=H.g+'v'+H.r;
-  await until(()=>alive().every(p=>pAct(p.i)?.k===k));guard();
-  const c={};
-  alive().forEach(p=>{const a=pAct(p.i);if(a?.k===k&&a.x&&a.x!=='0'&&byId(a.x)?.a)c[a.x]=(c[a.x]||0)+1});
-  const top=Math.max(0,...Object.values(c));
-  const best=Object.keys(c).filter(x=>c[x]===top);
-  H.vt=Object.keys(c).map(x=>({n:byId(x).n,c:c[x]})).sort((a,b)=>b.c-a.c);
-  H.ph='day';push();
-  if(top>0&&best.length===1){
+  H.ph='talk';H.t0=Date.now();H.tl=mins*60000;H.vt=null;H.vs=0;H.cand=null;push();
+  await say(`وقت النقاش. عندكم ${mins===1?'دقيقة':mins===2?'دقيقتين':mins+' دقايق'}.`,['12_talk_start']);
+  const left=H.t0+H.tl-Date.now();
+  if(left>35000){await until(()=>false,left-30000);guard();if(H.ph==='talk'&&!skip)await say('ضايل تلاتين ثانية.',['13_talk_30s'])}
+  if(!skip){await until(()=>false,Math.max(1000,H.t0+H.tl-Date.now()));guard()}
+  skip=false;
+  // round 1: nominate
+  H.ph='vote';H.vs=1;H.cand=null;push();
+  await say('خلص النقاش. الجولة الأولى من التصويت: كل واحد يصوّت من جواله على مين بيشك فيه.',['14_vote_start']);
+  const c1=await voteRound(H.g+'v'+H.r,null);
+  const ranked=Object.keys(c1).filter(x=>x!=='0').sort((a,b)=>c1[b]-c1[a]);
+  H.vt=tallyList(c1);
+  if(!ranked.length){H.ph='day';push();await say('ما حدا صوّت، ما حدا طلع هالمرة.',['17_no_votes']);return}
+  // finalists: everyone tied for 1st, plus everyone tied for 2nd when 1st is alone
+  const v1=c1[ranked[0]];let cand=ranked.filter(x=>c1[x]===v1);
+  if(cand.length===1&&ranked.length>1){const v2=c1[ranked[1]];cand=cand.concat(ranked.filter(x=>c1[x]===v2))}
+  // round 2: confirm
+  H.vs=2;H.cand=cand;push();
+  await say(`المرشحين: ${cand.map(x=>byId(x).n).join(' و ')}. هلّق الجولة الثانية للتأكيد، صوّتوا مرة ثانية.`,['24_vote_round2']);
+  const c2=await voteRound(H.g+'w'+H.r,cand);
+  H.vt=tallyList(c2);
+  const top=Math.max(0,...Object.values(c2));
+  const best=Object.keys(c2).filter(x=>c2[x]===top);
+  H.ph='day';H.vs=0;H.cand=null;push();
+  if(top>0&&best.length===1&&best[0]!=='0'){
     const out=byId(best[0]);out.a=0;push();
-    await say(`الأغلبية صوّتت على ${out.n}. ${out.n} طلع من اللعبة.`+(cfg.reveal?` وكان ${roleName(out.r)}.`:''));
-  }else await say(top?'تعادل بالأصوات، ما حدا طلع هالمرة.':'ما حدا صوّت، ما حدا طلع هالمرة.');
+    await say(`الأغلبية صوّتت على ${out.n}. ${out.n} طلع من اللعبة.`+(cfg.reveal?` وكان ${roleName(out.r)}.`:''),['15_voted_out'].concat(cfg.reveal?[wasClip(out.r)]:[]));
+  }else await say('تعادل بالأصوات، ما حدا طلع هالمرة.',['16_tie']);
   checkWin();
 }
-function stopEngine(){aborted=true;poke();try{speechSynthesis.cancel()}catch(e){}}
+function stopEngine(){aborted=true;poke();try{speechSynthesis.cancel()}catch(e){}try{player.pause()}catch(e){}}
 function toLobby(){stopEngine();H=newH();push()}
 
 // ================= player actions =================
@@ -341,7 +387,7 @@ function viewHome(){
   return `
   <section class="hero">
     <div><h1>المافيا</h1><p class="mute">كروت الشدة على جوالاتكم، والراوي هو جوال الطاولة.</p></div>
-    <div class="fan" aria-hidden="true">${['m','s','g','c'].map(r=>cardHTML(r,'x7')).join('')}</div>
+    <div class="fan" aria-hidden="true">${['b','s','g','c'].map(r=>cardHTML(r,'x7')).join('')}</div>
   </section>
   <div class="panel">
     <h2>ادخل كلاعب</h2>
@@ -361,7 +407,8 @@ function viewHome(){
   </div>
   ${status?`<p class="err">${esc(status)}</p>`:''}
   <details class="panel"><summary><b>القواعد باختصار</b></summary>
-    <p><b>المافيا (آص ♠):</b> بالليل بيختاروا ضحية.<br><b>الشيخ (شايب ♥):</b> بيكشف لاعب كل ليلة.<br><b>البنت (بنت ♦):</b> بتحمي لاعب كل ليلة.<br><b>المواطن (أرقام):</b> بيناقش وبيصوّت.</p>
+    <p><b>المافيا (آص ♠):</b> بالليل بيختاروا ضحية.<br><b>الشيخ (شايب ♥):</b> بيكشف لاعب كل ليلة.<br><b>البنت (بنت ♦):</b> بتحمي لاعب كل ليلة.<br><b>شيخ المافيا (شايب ♠):</b> زعيم المافيا. قراره بيمشي بالليل، والشيخ ما بيقدر يكشفه.<br><b>المواطن (أرقام):</b> بيناقش وبيصوّت.</p>
+    <p><b>التصويت على جولتين:</b> بالأولى كل واحد بيصوّت على مين بيشك فيه. الأكثر أصوات بيصيروا مرشحين، وبالجولة الثانية منصوّت مرة ثانية للتأكيد، واللي بياخد الأكثر بيطلع.</p>
     <p>المواطنين بيربحوا إذا طلّعوا كل المافيا. المافيا بتربح إذا صار عددها مثل عدد الباقيين.</p>
   </details>`;
 }
@@ -373,6 +420,7 @@ function viewHost(){
   if(H.ph==='lobby'){
     const pl=lobbyPlayers(),n=pl.length,k=mafiaCount(n);
     const civ=Math.max(0,n-k-(cfg.sheikh?1:0)-(cfg.girl?1:0));
+    const mafTxt=cfg.boss?(k>1?`شيخ المافيا + ${k-1} مافيا`:'شيخ المافيا (لحاله)'):`${k} مافيا`;
     return `${top}
     <div class="panel" style="text-align:center">
       <p class="mute">امسحوا الكود بكاميرا الجوال، أو افتحوا الرابط واكتبوا الكود:</p>
@@ -381,13 +429,14 @@ function viewHost(){
       <div class="row" style="margin-top:14px"><button id="shr" class="ghost">شارك الرابط</button><button id="cpy" class="ghost">انسخ الرابط</button></div>
     </div>
     <div class="panel"><h3>اللاعبين (${n})</h3>${n?chipList(pl):'<p class="mute">لسا ما حدا دخل…</p>'}
-      ${n>=4?`<p class="mute small">بهالعدد: ${k} مافيا${cfg.sheikh?' + شيخ':''}${cfg.girl?' + بنت':''} + ${civ} مواطن</p>`:''}
+      ${n>=4?`<p class="mute small">بهالعدد: ${mafTxt}${cfg.sheikh?' + شيخ':''}${cfg.girl?' + بنت':''} + ${civ} مواطن</p>`:''}
     </div>
     <div class="panel"><h3>الإعدادات</h3>
       <div class="row">
         <div><label for="c-maf">عدد المافيا</label><select id="c-maf">${['auto','1','2','3','4'].map(v=>`<option value="${v}" ${cfg.mafia==v?'selected':''}>${v==='auto'?'تلقائي':v}</option>`).join('')}</select></div>
         <div><label for="c-talk">وقت النقاش</label><select id="c-talk">${[1,2,3,5,8].map(v=>`<option value="${v}" ${cfg.talk==v?'selected':''}>${v} دقيقة</option>`).join('')}</select></div>
       </div>
+      <label class="chk"><input type="checkbox" id="c-bo" ${cfg.boss?'checked':''}> شيخ المافيا (من ضمن عدد المافيا)</label>
       <label class="chk"><input type="checkbox" id="c-sh" ${cfg.sheikh?'checked':''}> الشيخ</label>
       <label class="chk"><input type="checkbox" id="c-gi" ${cfg.girl?'checked':''}> البنت</label>
       <label class="chk"><input type="checkbox" id="c-rv" ${cfg.reveal?'checked':''}> اكشف كرت اللي بيطلع</label>
@@ -401,8 +450,8 @@ function viewHost(){
   const P=H.P.map(p=>({n:p.n,a:p.a,off:!isOnline(p.i)}));
   let wt='';
   if(H.ph==='cards'){const ready=H.P.filter(p=>pAct(p.i)?.k===H.g+'c').length;wt=`جاهزين: ${ready} من ${H.P.length}`}
-  if(H.ph==='vote'){const v=alive().filter(p=>pAct(p.i)?.k===H.g+'v'+H.r).length;wt=`صوّتوا: ${v} من ${alive().length}`}
-  const skipLbl=H.ph==='talk'?'ابدأ التصويت الآن':H.ph==='vote'?'سكّر التصويت':H.ph==='cards'?'كمّل بدون انتظار':'تخطّي هالخطوة';
+  if(H.ph==='vote'){const k=H.g+(H.vs===2?'w':'v')+H.r;const v=alive().filter(p=>pAct(p.i)?.k===k).length;wt=`${H.vs===2?'الجولة الثانية (تأكيد)':'الجولة الأولى'} · صوّتوا: ${v} من ${alive().length}`}
+  const skipLbl=H.ph==='talk'?'ابدأ التصويت الآن':H.ph==='vote'?(H.vs===2?'سكّر جولة التأكيد':'سكّر الجولة الأولى'):H.ph==='cards'?'كمّل بدون انتظار':'تخطّي هالخطوة';
   let tail;
   if(H.ph==='end'){
     tail=`<div class="panel"><h3>${H.win==='c'?'ربحوا المواطنين':'ربحت المافيا'}</h3><table class="tbl">${H.P.map(p=>`<tr><td>${esc(p.n)}</td><td>${roleName(p.r)}</td><td class="mute">${p.a?'عايش':'طلع'}</td></tr>`).join('')}</table></div>
@@ -411,7 +460,7 @@ function viewHost(){
     tail=`<div class="row" style="margin-top:16px">${running?`<button id="skip">${skipLbl}</button>`:`<button id="cont" class="red">كمّل اللعبة</button>`}<button id="rep" class="ghost">أعد الجملة</button><button id="stop" class="ghost">أنهِ اللعبة</button></div>`;
   }
   const mx=H.vt?Math.max(1,...H.vt.map(x=>x.c)):1;
-  const vt=H.vt&&H.ph!=='night'?`<div class="panel"><h3>نتيجة التصويت</h3>${H.vt.map(v=>`<div style="margin-top:8px"><div class="top"><span>${esc(v.n)}</span><b>${v.c}</b></div><div class="bar" style="width:${v.c/mx*100}%"></div></div>`).join('')}</div>`:'';
+  const vt=H.vt&&H.ph!=='night'?`<div class="panel"><h3>${H.vs===2?'نتيجة الجولة الأولى':'نتيجة التصويت'}</h3>${H.vt.map(v=>`<div style="margin-top:8px"><div class="top"><span>${esc(v.n)}</span><b>${v.c}</b></div><div class="bar" style="width:${v.c/mx*100}%"></div></div>`).join('')}</div>`:'';
   return `${top}
   <div class="panel"><div class="say">${esc(H.msg)}</div>
   ${H.ph==='talk'?`<div class="code" id="clock" style="font-size:44px">--:--</div>`:''}
@@ -435,7 +484,7 @@ function viewPlayer(){
     return head+`<div class="panel"><p>${G.ph==='lobby'?`أنت باللعبة يا <b>${esc(S.name)}</b>. استنى الراوي يوزّع الكروت.`:'اللعبة بلّشت بدونك. استنى الجولة الجاية.'}</p>${chipList(lobbyPlayers())}</div>${leave}`;
   }
   const r=ROLES[me.r]?me.r:'c',R=ROLES[r];
-  const mates=r==='m'?G.P.filter(p=>p.r==='m'&&p.i!==me.i).map(p=>p.n):[];
+  const mates=isMaf(r)?G.P.filter(p=>isMaf(p.r)&&p.i!==me.i).map(p=>p.n+(p.r==='b'?' (شيخ المافيا)':'')):[];
   const cardBox=`<button class="flip" id="flip" aria-label="${cardOpen?'خبّي الكرت':'اكشف كرتي'}">${cardOpen?cardHTML(r,me.i,'big in'):`<div class="card back big"></div>`}</button>
     <p class="mute small" style="text-align:center">${cardOpen?'اضغط على الكرت لتخبّيه':'اضغط على الكرت لتشوفه، وخبّي الشاشة عن غيرك'}</p>
     ${cardOpen?`<p style="text-align:center">${R.d}${mates.length?`<br><b>جماعتك: ${mates.map(esc).join('، ')}</b>`:''}</p>`:''}`;
@@ -448,21 +497,24 @@ function viewPlayer(){
     body=`<div class="panel"><h3>طلعت من اللعبة</h3><p class="mute">تابع بهدوء وما تلمّح لحدا. كرتك كان: ${R.nm}.</p>${chipList(G.P)}</div>`;
   }else if(G.ph==='night'){
     const k=G.g+G.r+G.st;
-    if(G.st&&G.st===r){
+    if(G.st&&(G.st===r||(G.st==='m'&&isMaf(r)))){
       if(r==='s'&&G.sr&&G.sr.r===G.r){
         const done=myAct?.k===G.g+G.r+'sd';
         body=`<div class="res" style="background:${G.sr.m?'var(--red)':'#1d6b4f'}">${esc(G.sr.n)}: ${G.sr.m?'مافيا':'مو مافيا'}</div>
         <div class="row" style="margin-top:14px"><button id="sdone" ${done?'disabled':''}>${done?'سكّر عيونك':'تمام، سكّرت عيوني'}</button></div>`;
       }else{
-        const list=r==='m'?G.P.filter(p=>p.a&&p.r!=='m'):r==='g'?G.P.filter(p=>p.a):others;
-        const q=r==='m'?'مين بدكم تطلّعوا؟':r==='g'?'مين بدك تحمي؟':'مين بدك تكشف؟';
+        const list=isMaf(r)?G.P.filter(p=>p.a&&!isMaf(p.r)):r==='g'?G.P.filter(p=>p.a):others;
+        const q=isMaf(r)?'مين بدكم تطلّعوا؟':r==='g'?'مين بدك تحمي؟':'مين بدك تكشف؟';
         body=`<div class="panel"><h2>${q}</h2>${mates.length?`<p class="mute">جماعتك: ${mates.map(esc).join('، ')}. اتفقوا بالإشارة.</p>`:''}${targetsHTML(list,k)}
-        ${picked[k]?`<p class="mute" style="margin-top:10px">${r==='m'&&mates.length?'لازم كل المافيا يختاروا. إذا اختلفتوا، الأكثر بيمشي.':'اخترت. بتقدر تغيّر قبل ما الراوي يكمل.'}</p>`:''}</div>`;
+        ${picked[k]?`<p class="mute" style="margin-top:10px">${isMaf(r)&&mates.length?(G.P.some(p=>p.r==='b'&&p.a)?'لازم كل المافيا يختاروا. إذا اختلفتوا، اختيار شيخ المافيا بيمشي.':'لازم كل المافيا يختاروا. إذا اختلفتوا، الأكثر بيمشي.'):'اخترت. بتقدر تغيّر قبل ما الراوي يكمل.'}</p>`:''}</div>`;
       }
     }else body=`<div class="dark"><div><h2>الليل</h2><p>سكّر عيونك ونزّل الجوال.</p></div></div>`;
   }else if(G.ph==='vote'){
-    const k=G.g+'v'+G.r;
-    body=`<div class="panel"><h2>صوّت: مين بتشك فيه؟</h2>${targetsHTML(others,k)}
+    const k=G.g+(G.vs===2?'w':'v')+G.r;
+    const cands=G.vs===2&&Array.isArray(G.cand)?others.filter(p=>G.cand.includes(p.i)):others;
+    body=`<div class="panel"><h2>${G.vs===2?'الجولة الثانية: أكّد صوتك':'الجولة الأولى: مين بتشك فيه؟'}</h2>
+    ${G.vs===2?`<p class="mute">المرشحين: ${G.cand.map(i=>esc(G.P.find(p=>p.i===i)?.n)).join('، ')}. اللي بياخد أكثر أصوات بيطلع.</p>`:''}
+    ${targetsHTML(cands,k)}
     <div class="row" style="margin-top:10px"><button data-k="${esc(k)}" data-x="0" class="ghost ${picked[k]==='0'?'sel':''}">امتناع</button></div>
     ${picked[k]!==undefined?'<p class="mute" style="margin-top:10px">صوتك انحسب. بتقدر تغيّره قبل ما يسكّر التصويت.</p>':''}</div>`;
   }else if(G.ph==='end'){
@@ -519,7 +571,7 @@ document.addEventListener('submit',e=>{
   joinAs(c,name);
 });
 document.addEventListener('change',e=>{
-  const t=e.target;const m={'c-maf':['mafia',t.value],'c-talk':['talk',+t.value],'c-sh':['sheikh',t.checked],'c-gi':['girl',t.checked],'c-rv':['reveal',t.checked],'c-vo':['voice',t.checked]}[t.id];
+  const t=e.target;const m={'c-maf':['mafia',t.value],'c-talk':['talk',+t.value],'c-sh':['sheikh',t.checked],'c-bo':['boss',t.checked],'c-gi':['girl',t.checked],'c-rv':['reveal',t.checked],'c-vo':['voice',t.checked]}[t.id];
   if(m){cfg[m[0]]=m[1];LS.set('cfg',cfg);render()}
 });
 document.addEventListener('click',async e=>{
@@ -527,13 +579,13 @@ document.addEventListener('click',async e=>{
   const id=b.id;
   if(b.dataset.k){act(b.dataset.k,b.dataset.x);return}
   switch(id){
-    case 'mkhost':unlockVoice();becomeHost(rid(4,'ABCDEFGHJKMNPQRSTUVWXYZ23456789'));break;
-    case 'resume':{unlockVoice();const s=LS.get('host');becomeHost(s.code,s.H);break}
-    case 'cont':{unlockVoice();const ph=H.ph;run(ph==='cards'?'cards':ph==='night'?(H.r--,'night'):'talk');break}
+    case 'mkhost':unlockVoice();unlockAudio();becomeHost(rid(4,'ABCDEFGHJKMNPQRSTUVWXYZ23456789'));break;
+    case 'resume':{unlockVoice();unlockAudio();const s=LS.get('host');becomeHost(s.code,s.H);break}
+    case 'cont':{unlockVoice();unlockAudio();const ph=H.ph;run(ph==='cards'?'cards':ph==='night'?(H.r--,'night'):'talk');break}
     case 'start':startGame();break;
     case 'skip':skip=true;poke();break;
     case 'rep':if(H?.msg){speechSynthesis?.cancel?.();speak(H.msg)}break;
-    case 'tst':unlockVoice();speak('أهلا فيكم بلعبة المافيا. الكل يسكّر عيونه.');break;
+    case 'tst':unlockVoice();unlockAudio();narrate('أهلا فيكم بلعبة المافيا. الكل يسكّر عيونه.',['02_night_start']).catch(()=>{});break;
     case 'stop':case 'again':toLobby();break;
     case 'shr':try{await navigator.share({title:'لعبة المافيا',text:'ادخل لعبة المافيا، الكود '+code,url:joinURL()})}catch(err){}break;
     case 'cpy':try{await navigator.clipboard.writeText(joinURL());b.textContent='انتسخ الرابط'}catch(err){b.textContent='ما زبط النسخ'}break;
