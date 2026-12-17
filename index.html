@@ -169,7 +169,7 @@ let S=Object.assign({},LS.get('me')||{});
 if(!S.pid||!/^[a-z0-9]{6,16}$/.test(S.pid))S.pid=rid(10);
 const save=()=>LS.set('me',S);save();
 let cfg=Object.assign({mafia:'auto',boss:true,sheikh:true,girl:true,reveal:true,talk:3,voice:true},LS.get('cfg')||{});
-let H=null,status='',cardOpen=false,myAct=null,picked={};
+let voiceOk=false,H=null,status='',cardOpen=false,myAct=null,picked={};
 
 function lobbyPlayers(){return Object.values(players).filter(p=>p.n&&p.on!==false).sort((a,b)=>a.n.localeCompare(b.n,'ar'))}
 const pAct=pid=>players[pid]?.a||null;
@@ -190,24 +190,62 @@ function pickVoice(){try{const vs=speechSynthesis.getVoices();arVoice=vs.find(v=
 if('speechSynthesis' in window){pickVoice();speechSynthesis.onvoiceschanged=pickVoice}
 function unlockVoice(){try{const u=new SpeechSynthesisUtterance(' ');u.volume=0;speechSynthesis.speak(u)}catch(e){}}
 // recorded narration: audio/<clip>.mp3, falls back to the phone's voice when missing
-const player=new Audio();player.preload='auto';
-function unlockAudio(){try{player.src='data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=';player.play().catch(()=>{})}catch(e){}}
-function playClip(c){
+const CLIPS=['01_welcome','02_night_start','03_mafia_open','04_mafia_close','05_girl_open','06_girl_close','07_sheikh_open','08_sheikh_close','09_morning','10_killed','11_nobody_died','12_talk_start','13_talk_30s','14_vote_start','15_voted_out','16_tie','17_no_votes','18_was_mafia','19_was_sheikh','20_was_girl','21_was_citizen','22_win_citizens','23_win_mafia','24_vote_round2','25_was_boss'];
+const player=new Audio();player.preload='auto';player.setAttribute('playsinline','');
+let actx=null,bufs={},loading={},lastMode='',curSrc=null;
+// Web Audio: unlocked once inside a tap, then plays later clips without new taps (needed on iPhone)
+function unlockAudio(){
+  try{if(navigator.audioSession)navigator.audioSession.type='playback'}catch(e){} // iPhone: play even on silent switch
+  try{
+    if(!actx){const AC=window.AudioContext||window.webkitAudioContext;if(AC)actx=new AC()}
+    if(actx){if(actx.state!=='running')actx.resume();const b=actx.createBuffer(1,1,22050),src=actx.createBufferSource();src.buffer=b;src.connect(actx.destination);src.start(0)}
+  }catch(e){}
+  try{player.muted=true;player.src='audio/02_night_start.mp3';const pr=player.play();pr&&pr.then(()=>{player.pause();player.muted=false}).catch(()=>{player.muted=false})}catch(e){}
+  CLIPS.forEach(loadClip);
+}
+function loadClip(c){
+  if(!actx)return Promise.resolve(null);
+  if(bufs[c])return Promise.resolve(bufs[c]);
+  if(!loading[c])loading[c]=fetch('audio/'+c+'.mp3').then(r=>r.ok?r.arrayBuffer():null)
+    .then(ab=>ab&&new Promise((res,rej)=>actx.decodeAudioData(ab,res,rej)))
+    .then(b=>{if(b)bufs[c]=b;return b||null}).catch(()=>{loading[c]=null;return null});
+  return loading[c];
+}
+async function playWeb(c){
+  if(!actx)return false;
+  try{if(actx.state!=='running')await Promise.race([actx.resume(),wait(1500)])}catch(e){}
+  if(actx.state!=='running')return false;
+  const b=bufs[c]||await Promise.race([loadClip(c),wait(5000).then(()=>null)]);
+  if(!b)return false;
+  return new Promise(res=>{
+    const src=actx.createBufferSource();src.buffer=b;src.connect(actx.destination);
+    const tm=setTimeout(()=>res(true),b.duration*1000+2500);
+    curSrc=src;src.onended=()=>{clearTimeout(tm);curSrc=null;res(true)};src.start(0);
+  });
+}
+function playEl(c){
   return new Promise(res=>{
     let done=false;const fin=ok=>{if(!done){done=true;clearTimeout(tm);player.onended=player.onerror=null;res(ok)}};
     const tm=setTimeout(()=>fin(true),20000);
     player.onended=()=>fin(true);player.onerror=()=>fin(false);
-    player.src='audio/'+c+'.mp3';
-    player.play().catch(()=>fin(false));
+    player.muted=false;player.src='audio/'+c+'.mp3';
+    const pr=player.play();pr&&pr.catch(()=>fin(false));
   });
 }
-async function narrate(t,clips){
+async function playClip(c){
+  if(await playWeb(c)){lastMode='web';return true}
+  if(await playEl(c)){lastMode='el';return true}
+  return false;
+}
+async function narrate(t,clips,free){
   if(cfg.voice&&clips&&clips.length){
     let ok=true;
-    for(const c of clips){guard();if(!(await playClip(c))){ok=false;break}}
-    if(ok)return;
+    for(const c of clips){if(!free)guard();if(!(await playClip(c))){ok=false;break}}
+    if(ok)return true;
   }
+  lastMode='tts';
   await speak(t);
+  return false;
 }
 function speak(t){
   if(!cfg.voice||!('speechSynthesis' in window))return wait(Math.min(7000,1200+t.length*55));
@@ -373,7 +411,7 @@ async function discuss(){
   }else await say('تعادل بالأصوات، ما حدا طلع هالمرة.',['16_tie']);
   checkWin();
 }
-function stopEngine(){aborted=true;poke();try{speechSynthesis.cancel()}catch(e){}try{player.pause()}catch(e){}}
+function stopEngine(){aborted=true;poke();try{speechSynthesis.cancel()}catch(e){}try{player.pause()}catch(e){}try{curSrc&&curSrc.stop()}catch(e){}}
 function toLobby(){stopEngine();H=newH();push()}
 
 // ================= player actions =================
@@ -447,7 +485,7 @@ function viewHost(){
       <label class="chk"><input type="checkbox" id="c-gi" ${cfg.girl?'checked':''}> البنت</label>
       <label class="chk"><input type="checkbox" id="c-rv" ${cfg.reveal?'checked':''}> اكشف كرت اللي بيطلع</label>
       <label class="chk"><input type="checkbox" id="c-vo" ${cfg.voice?'checked':''}> صوت الراوي</label>
-      <button id="tst" class="ghost" style="margin-top:8px">جرّب الصوت</button>
+      <button id="tst" class="ghost" style="margin-top:8px">جرّب الصوت</button>${voiceOk?'<p class="small" style="color:#9fe3b8">صوت الراوي المسجّل شغّال.</p>':''}
       ${'speechSynthesis' in window?(arVoice?'':'<p class="mute small">ما لقينا صوت عربي على هالجوال. الجمل رح تطلع مكتوبة، أو نزّل صوت عربي من إعدادات الجوال.</p>'):'<p class="mute small">هالمتصفح ما بيدعم الصوت. الجمل رح تطلع مكتوبة.</p>'}
     </div>
     ${status?`<p class="err">${esc(status)}</p>`:''}
@@ -588,6 +626,7 @@ document.addEventListener('change',e=>{
   if(m){cfg[m[0]]=m[1];LS.set('cfg',cfg);render()}
 });
 document.addEventListener('click',async e=>{
+  try{if(actx&&actx.state!=='running')actx.resume()}catch(err){}
   const b=e.target.closest('button');if(!b)return;
   const id=b.id;
   if(b.dataset.k){act(b.dataset.k,b.dataset.x);return}
@@ -603,7 +642,10 @@ document.addEventListener('click',async e=>{
     case 'skip':skip=true;poke();break;
     case 'tmr':if(H?.ph==='talk'&&!H.t0){H.t0=Date.now();push();poke()}break;
     case 'rep':if(H?.msg){speechSynthesis?.cancel?.();speak(H.msg)}break;
-    case 'tst':unlockVoice();unlockAudio();narrate('أهلا فيكم بلعبة المافيا. الكل يسكّر عيونه.',['02_night_start']).catch(()=>{});break;
+    case 'tst':unlockVoice();unlockAudio();b.textContent='عم نجرّب…';
+      narrate('أهلا فيكم بلعبة المافيا. الكل يسكّر عيونه.',['02_night_start'],true).then(ok=>{
+        status=ok?'':'ملفات الصوت ما اشتغلت على هالجوال، فاشتغل صوت الجوال بدلها. تأكد إن الجوال مش على الصامت وجرّب مرة ثانية.';
+        voiceOk=ok;render()}).catch(()=>{});break;
     case 'stop':case 'again':toLobby();break;
     case 'shr':try{await navigator.share({title:'لعبة المافيا',text:'ادخل لعبة المافيا، الكود '+code,url:joinURL()})}catch(err){}break;
     case 'cpy':try{await navigator.clipboard.writeText(joinURL());b.textContent='انتسخ الرابط'}catch(err){b.textContent='ما زبط النسخ'}break;
