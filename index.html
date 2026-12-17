@@ -340,11 +340,15 @@ async function voteRound(key,cand){
 const tallyList=c=>Object.keys(c).filter(x=>x!=='0').map(x=>({n:byId(x).n,c:c[x]})).concat(c['0']?[{n:'امتناع',c:c['0']}]:[]).sort((a,b)=>b.c-a.c);
 async function discuss(){
   const mins=+cfg.talk||3;
-  H.ph='talk';H.t0=Date.now();H.tl=mins*60000;H.vt=null;H.vs=0;H.cand=null;push();
-  await say(`وقت النقاش. عندكم ${mins===1?'دقيقة':mins===2?'دقيقتين':mins+' دقايق'}.`,['12_talk_start']);
-  const left=H.t0+H.tl-Date.now();
-  if(left>35000){await until(()=>false,left-30000);guard();if(H.ph==='talk'&&!skip)await say('ضايل تلاتين ثانية.',['13_talk_30s'])}
-  if(!skip){await until(()=>false,Math.max(1000,H.t0+H.tl-Date.now()));guard()}
+  if(H.ph!=='talk'){H.ph='talk';H.t0=0;H.tl=mins*60000;H.vt=null;H.vs=0;H.cand=null;push();
+    await say('وقت النقاش. احكوا مين بتشكّوا فيه.',['12_talk_start'])}
+  // the clock stays stopped until the narrator starts it (or goes straight to the vote)
+  await until(()=>H.t0>0);guard();
+  if(!skip){
+    const left=H.t0+H.tl-Date.now();
+    if(left>35000){await until(()=>false,left-30000);guard();if(!skip)await say('ضايل تلاتين ثانية.',['13_talk_30s'])}
+    if(!skip){await until(()=>false,Math.max(1000,H.t0+H.tl-Date.now()));guard()}
+  }
   skip=false;
   // round 1: nominate
   H.ph='vote';H.vs=1;H.cand=null;push();
@@ -457,13 +461,13 @@ function viewHost(){
     tail=`<div class="panel"><h3>${H.win==='c'?'ربحوا المواطنين':'ربحت المافيا'}</h3><table class="tbl">${H.P.map(p=>`<tr><td>${esc(p.n)}</td><td>${roleName(p.r)}</td><td class="mute">${p.a?'عايش':'طلع'}</td></tr>`).join('')}</table></div>
     <div class="row" style="margin-top:16px"><button id="again" class="red">جولة جديدة</button><button id="leave" class="ghost">خروج</button></div>`;
   }else{
-    tail=`<div class="row" style="margin-top:16px">${running?`<button id="skip">${skipLbl}</button>`:`<button id="cont" class="red">كمّل اللعبة</button>`}<button id="rep" class="ghost">أعد الجملة</button><button id="stop" class="ghost">أنهِ اللعبة</button></div>`;
+    tail=`<div class="row" style="margin-top:16px">${running&&H.ph==='talk'&&!H.t0?`<button id="tmr" class="red">شغّل المؤقت (${Math.round(H.tl/60000)} د)</button>`:''}${running?`<button id="skip">${skipLbl}</button>`:`<button id="cont" class="red">كمّل اللعبة</button>`}<button id="rep" class="ghost">أعد الجملة</button><button id="stop" class="ghost">أنهِ اللعبة</button></div>`;
   }
   const mx=H.vt?Math.max(1,...H.vt.map(x=>x.c)):1;
   const vt=H.vt&&H.ph!=='night'?`<div class="panel"><h3>${H.vs===2?'نتيجة الجولة الأولى':'نتيجة التصويت'}</h3>${H.vt.map(v=>`<div style="margin-top:8px"><div class="top"><span>${esc(v.n)}</span><b>${v.c}</b></div><div class="bar" style="width:${v.c/mx*100}%"></div></div>`).join('')}</div>`:'';
   return `${top}
   <div class="panel"><div class="say">${esc(H.msg)}</div>
-  ${H.ph==='talk'?`<div class="code" id="clock" style="font-size:44px">--:--</div>`:''}
+  ${H.ph==='talk'?`<div class="code" id="clock" style="font-size:44px">--:--</div>${H.t0?'':'<p class="mute" style="text-align:center">المؤقت واقف. شغّله لما تحب، أو ابدأ التصويت مباشرة.</p>'}`:''}
   ${wt?`<p class="mute" style="text-align:center">${wt}</p>`:''}</div>
   ${vt}
   <div class="panel"><h3>اللاعبين</h3>${chipList(P)}<p class="mute small">المشطوب طلع من اللعبة. المنقّط مقطوع اتصاله.</p></div>
@@ -520,7 +524,7 @@ function viewPlayer(){
   }else if(G.ph==='end'){
     body=`<div class="panel"><h2>${G.win==='c'?'ربحوا المواطنين':'ربحت المافيا'}</h2><table class="tbl">${G.P.map(p=>`<tr><td>${esc(p.n)}${p.i===me.i?' (أنت)':''}</td><td>${roleName(p.r)}</td><td class="mute">${p.a?'عايش':'طلع'}</td></tr>`).join('')}</table></div>`;
   }else{
-    body=`<div class="panel"><div class="say" style="font-size:24px">${esc(G.msg)}</div>${G.ph==='talk'?'<div class="code" id="clock" style="font-size:40px">--:--</div>':''}</div>${chipList(G.P)}`;
+    body=`<div class="panel"><div class="say" style="font-size:24px">${esc(G.msg)}</div>${G.ph==='talk'?`<div class="code" id="clock" style="font-size:40px">--:--</div>${G.t0?'':'<p class="mute" style="text-align:center">وقت النقاش مفتوح</p>'}`:''}</div>${chipList(G.P)}`;
   }
   const mine=G.ph==='night'||G.ph==='cards'?'':`<details class="panel" id="mycard"><summary><b>كرتي</b></summary>${cardBox}</details>`;
   return head+mine+body+leave;
@@ -542,7 +546,7 @@ function render(){
   document.body.classList.toggle('nite',!!G&&G.ph==='night');
   netState();tick();
 }
-function tick(){const c=$('clock');const G=S.mode==='host'?H:hostState;if(c&&G&&G.ph==='talk'){const s=Math.ceil(Math.max(0,G.t0+G.tl-Date.now())/1000);c.textContent=`${String(s/60|0).padStart(2,'0')}:${String(s%60).padStart(2,'0')}`}}
+function tick(){const c=$('clock');const G=S.mode==='host'?H:hostState;if(c&&G&&G.ph==='talk'){const s=Math.ceil(Math.max(0,G.t0?G.t0+G.tl-Date.now():G.tl)/1000);c.textContent=`${String(s/60|0).padStart(2,'0')}:${String(s%60).padStart(2,'0')}`}}
 setInterval(tick,500);
 
 // ================= events =================
@@ -584,6 +588,7 @@ document.addEventListener('click',async e=>{
     case 'cont':{unlockVoice();unlockAudio();const ph=H.ph;run(ph==='cards'?'cards':ph==='night'?(H.r--,'night'):'talk');break}
     case 'start':startGame();break;
     case 'skip':skip=true;poke();break;
+    case 'tmr':if(H?.ph==='talk'&&!H.t0){H.t0=Date.now();push();poke()}break;
     case 'rep':if(H?.msg){speechSynthesis?.cancel?.();speak(H.msg)}break;
     case 'tst':unlockVoice();unlockAudio();narrate('أهلا فيكم بلعبة المافيا. الكل يسكّر عيونه.',['02_night_start']).catch(()=>{});break;
     case 'stop':case 'again':toLobby();break;
