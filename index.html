@@ -49,7 +49,7 @@ summary{cursor:pointer;min-height:32px;font-weight:700}
 /* header */
 .top{display:flex;align-items:center;gap:10px}
 .top .sp{flex:1}
-.phase{background:rgba(0,0,0,.32);border-radius:999px;padding:5px 14px;font-weight:800;font-size:16px;white-space:nowrap}
+.phase{background:rgba(0,0,0,.32);border-radius:999px;padding:5px 14px;font-weight:800;font-size:16px;white-space:nowrap;flex:none}
 .who{font-size:15px;color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .net{font-size:14px;color:#ffd0d0;font-weight:700;white-space:nowrap}
 .net.ok{width:10px;height:10px;border-radius:50%;background:#58c98a;flex:none}
@@ -782,7 +782,7 @@ function viewGame(){
       const list=G.vs===2&&Array.isArray(G.cand)?others.filter(p=>G.cand.includes(p.i)):others;
       const c=chosen(k);
       body=`<div class="panel"><h2>${G.vs===2?'أكّد مين بيطلع':'مين بتشك فيه؟'}</h2>
-      <p class="mute small">${G.vs===2?'الجولة الثانية بين المرشحين. الأكثر أصوات بيطلع.':'الجولة الأولى. أصحاب أعلى الأصوات بيصيروا مرشحين.'}</p>
+      <p class="mute small">${!list.length?'أنت المرشح الوحيد، وما بتقدر تصوّت على حالك. اختار امتناع وأكّد.':G.vs===2?'الجولة الثانية بين المرشحين. الأكثر أصوات بيطلع.':'الجولة الأولى. أصحاب أعلى الأصوات بيصيروا مرشحين.'}</p>
       ${pickHTML(list,k,G.vs===2?p=>c1(p.n)?`<small>${cn(c1(p.n))}</small>`:'':null)}
       <div class="tiles"><button class="tile wide ${c==='0'?'sel':''}" aria-pressed="${c==='0'}" data-k="${esc(k)}" data-x="0">امتناع</button></div></div>`;
       btns=confirmBtn(k,'صوّت على');
