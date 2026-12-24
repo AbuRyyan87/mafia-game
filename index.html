@@ -99,7 +99,6 @@ body[data-ph=night] .av{filter:brightness(.42) saturate(.7)}
 .over .front{position:relative;inset:auto;transform:none;width:min(74vw,290px);aspect-ratio:5/7;border-radius:18px}
 /* misc */
 .code{font-weight:800;font-size:clamp(44px,14vw,64px);letter-spacing:.18em;direction:ltr;text-align:center;color:#fff;line-height:1.1;font-variant-numeric:tabular-nums}
-#clock{letter-spacing:.04em}
 .qr{background:#fff;border-radius:16px;padding:10px;width:min(52vw,200px);margin:10px auto 14px}
 .qr svg{display:block;width:100%;height:auto}
 .say{font-weight:800;font-size:clamp(21px,5.6vw,28px);line-height:1.4;text-align:center;padding:6px 0}
@@ -261,7 +260,7 @@ function sendMe(){if(!(S.mode==='player'||(S.mode==='host'&&S.play))||!code)retu
 let S=Object.assign({},LS.get('me')||{});
 if(!S.pid||!/^[a-z0-9]{6,16}$/.test(S.pid))S.pid=rid(10);
 const save=()=>LS.set('me',S);save();
-let cfg=Object.assign({mafia:'auto',boss:true,sheikh:true,girl:true,reveal:true,talk:3,voice:true},LS.get('cfg')||{});
+let cfg=Object.assign({mafia:'auto',boss:true,sheikh:true,girl:true,reveal:true,voice:true},LS.get('cfg')||{});
 let voiceOk=false,H=null,status='',seenCard='',myAct=null,draft=null;
 
 function lobbyPlayers(){return Object.values(players).filter(p=>p.n&&p.on!==false).sort((a,b)=>a.n.localeCompare(b.n,'ar'))}
@@ -310,7 +309,7 @@ function pickVoice(){try{const vs=speechSynthesis.getVoices();arVoice=vs.find(v=
 if('speechSynthesis' in window){pickVoice();speechSynthesis.onvoiceschanged=pickVoice}
 function unlockVoice(){try{const u=new SpeechSynthesisUtterance(' ');u.volume=0;speechSynthesis.speak(u)}catch(e){}}
 // recorded narration: audio/<clip>.mp3, falls back to the phone's voice when missing
-const CLIPS=['01_welcome','02_night_start','03_mafia_open','04_mafia_close','05_girl_open','06_girl_close','07_sheikh_open','08_sheikh_close','09_morning','10_killed','11_nobody_died','12_talk_start','13_talk_30s','14_vote_start','15_voted_out','16_tie','17_no_votes','18_was_mafia','19_was_sheikh','20_was_girl','21_was_citizen','22_win_citizens','23_win_mafia','24_vote_round2','25_was_boss'];
+const CLIPS=['01_welcome','02_night_start','03_mafia_open','04_mafia_close','05_girl_open','06_girl_close','07_sheikh_open','08_sheikh_close','09_morning','10_killed','11_nobody_died','12_talk_start','14_vote_start','15_voted_out','16_tie','17_no_votes','18_was_mafia','19_was_sheikh','20_was_girl','21_was_citizen','22_win_citizens','23_win_mafia','24_vote_round2','25_was_boss'];
 const player=new Audio();player.preload='auto';player.setAttribute('playsinline','');
 let actx=null,bufs={},loading={},lastMode='',curSrc=null;
 // Web Audio: unlocked once inside a tap, then plays later clips without new taps (needed on iPhone)
@@ -400,7 +399,7 @@ async function say(t,clips,spoken){guard();const g=gen;H.msg=t;lastClips=clips;p
 async function pause(ms){guard();await until(()=>false,ms);guard()}
 const alive=()=>H.P.filter(p=>p.a);
 const byId=i=>H.P.find(p=>p.i===i);
-const newH=()=>({ph:'lobby',r:0,st:'',P:[],msg:'',sr:null,dead:'',win:'',vt:null,vs:0,cand:null,t0:0,tl:0,g:rid(4)});
+const newH=()=>({ph:'lobby',r:0,st:'',P:[],msg:'',sr:null,dead:'',win:'',vt:null,vs:0,cand:null,g:rid(4)});
 const wasClip=r=>({m:'18_was_mafia',s:'19_was_sheikh',g:'20_was_girl',c:'21_was_citizen',b:'25_was_boss'})[r];
 
 function mafiaCount(n){if(cfg.mafia!=='auto')return Math.max(1,Math.min(+cfg.mafia,Math.floor((n-1)/2)));return n<=5?1:n<=8?2:n<=12?3:4}
@@ -510,16 +509,10 @@ async function voteRound(key,cand){
 }
 const tallyList=c=>Object.keys(c).filter(x=>x!=='0').map(x=>({n:byId(x).n,c:c[x]})).concat(c['0']?[{n:'امتناع',c:c['0']}]:[]).sort((a,b)=>b.c-a.c);
 async function discuss(){
-  const mins=+cfg.talk||3;
-  if(H.ph!=='talk'){H.ph='talk';H.out=null;H.t0=0;H.tl=mins*60000;H.vt=null;H.vs=0;H.cand=null;push();
+  if(H.ph!=='talk'){H.ph='talk';H.out=null;H.vt=null;H.vs=0;H.cand=null;push();
     await say('وقت النقاش. احكوا مين بتشكّوا فيه.',['12_talk_start'])}
-  // the clock stays stopped until the narrator starts it (or goes straight to the vote)
-  await until(()=>H.t0>0);guard();
-  if(!skip){
-    const left=H.t0+H.tl-Date.now();
-    if(left>35000){await until(()=>false,left-30000);guard();if(!skip)await say('ضايل تلاتين ثانية.',['13_talk_30s'])}
-    if(!skip){await until(()=>false,Math.max(1000,H.t0+H.tl-Date.now()));guard()}
-  }
+  // open discussion: it ends only when the narrator starts the vote
+  await until(()=>false);guard();
   // round 1: nominate
   H.ph='vote';H.vs=1;H.cand=null;push();
   await say('خلص النقاش. الجولة الأولى من التصويت: كل واحد يصوّت من جواله على مين بيشك فيه.',['14_vote_start']);
@@ -669,7 +662,6 @@ function viewLobbyHost(){
   <details class="panel" id="d-set"><summary>إعدادات اللعبة</summary>
     <div class="row">
       <div><label for="c-maf">عدد المافيا</label><select id="c-maf">${['auto','1','2','3','4'].map(v=>`<option value="${v}" ${cfg.mafia==v?'selected':''}>${v==='auto'?'تلقائي':v}</option>`).join('')}</select></div>
-      <div><label for="c-talk">وقت النقاش</label><select id="c-talk">${[1,2,3,5,8].map(v=>`<option value="${v}" ${cfg.talk==v?'selected':''}>${({1:'دقيقة',2:'دقيقتين'})[v]||v+(v>10?' دقيقة':' دقايق')}</option>`).join('')}</select></div>
     </div>
     <div style="margin-top:10px">
     <label class="chk"><input type="checkbox" id="c-bo" ${cfg.boss?'checked':''}> شيخ المافيا (من ضمن عدد المافيا)</label>
@@ -749,10 +741,10 @@ function viewGame(){
   }else{
     const mx=G.vt?Math.max(1,...G.vt.map(x=>x.c)):1;
     const show=G.ph==='day'&&G.out;
-    body=(show?stageHTML(G,me):`<div class="panel"><div class="say">${esc(G.msg)}</div>${G.ph==='talk'?`<div class="code" id="clock">--:--</div>${G.t0?'':'<p class="mute small ctr">المؤقت واقف</p>'}`:''}</div>`)+`
+    body=(show?stageHTML(G,me):`<div class="panel"><div class="say">${esc(G.msg)}</div></div>`)+`
     ${G.vt&&G.ph==='day'?`<div class="panel"><h3>نتيجة التصويت</h3>${G.vt.map(v=>`<div class="barrow"><div><span>${esc(v.n)}</span><span>${v.c}</span></div><div class="bar" style="width:${v.c/mx*100}%"></div></div>`).join('')}</div>`:''}
     ${me&&!me.a?'<p class="mute ctr">أنت طلعت من اللعبة. تابع بهدوء.</p>':''}${boardHTML(G)}`;
-    if(host&&G.ph==='talk')btns=`<button id="skip" class="pri">ابدأ التصويت</button>${G.t0?'':`<button id="tmr" class="ghost">شغّل المؤقت</button>`}`;
+    if(host&&G.ph==='talk')btns=`<button id="skip" class="pri">ابدأ التصويت</button>`;
   }
   if(paused){btns=`<button id="cont" class="pri">كمّل اللعبة</button>`;note='اللعبة واقفة. كمّل من نفس المرحلة.'}
   const mine=me&&!(G.ph==='day'&&G.out)&&(G.ph==='day'||G.ph==='talk'||G.ph==='vote')?`<button class="mini peekable" data-peek>اضغط مطوّلا لتشوف كرتك</button><div class="over">${frontHTML(r,me.i,mates)}</div>`:'';
@@ -784,10 +776,8 @@ function render(){
     if(app._s!==scr){app._s=scr;window.scrollTo(0,0);
       const w=G&&G.ph==='end'?G.win:'';winFx(w);app.classList.toggle('enter',!!w);if(w)setTimeout(()=>app.classList.remove('enter'),2500)}
   }
-  netState();tick();
+  netState();
 }
-function tick(){const c=$('clock');const G=curG();if(c&&G&&G.ph==='talk'){const s=Math.ceil(Math.max(0,G.t0?G.t0+G.tl-Date.now():G.tl)/1000);c.textContent=`${String(s/60|0).padStart(2,'0')}:${String(s%60).padStart(2,'0')}`}}
-setInterval(tick,500);
 
 // ================= menu and confirmation sheets =================
 let sheetActs=[];
@@ -868,7 +858,7 @@ document.addEventListener('submit',e=>{
   joinAs(c,name);
 });
 document.addEventListener('change',e=>{
-  const t=e.target;const m={'c-maf':['mafia',t.value],'c-talk':['talk',+t.value],'c-sh':['sheikh',t.checked],'c-bo':['boss',t.checked],'c-gi':['girl',t.checked],'c-rv':['reveal',t.checked],'c-vo':['voice',t.checked]}[t.id];
+  const t=e.target;const m={'c-maf':['mafia',t.value],'c-sh':['sheikh',t.checked],'c-bo':['boss',t.checked],'c-gi':['girl',t.checked],'c-rv':['reveal',t.checked],'c-vo':['voice',t.checked]}[t.id];
   if(m){cfg[m[0]]=m[1];LS.set('cfg',cfg);render()}
 });
 document.addEventListener('click',async e=>{
@@ -896,7 +886,6 @@ document.addEventListener('click',async e=>{
     case 'redeal':if(H?.ph==='cards'){stopEngine();unlockVoice();unlockAudio();b.disabled=true;setTimeout(startGame,400)}break;
     case 'skip':doSkip();break;
     case 'menu':openMenu();break;
-    case 'tmr':if(H?.ph==='talk'&&!H.t0){H.t0=Date.now();push();poke()}break;
     case 'tst':unlockVoice();unlockAudio();b.textContent='عم نجرّب…';
       narrate('أهلا فيكم بلعبة المافيا. الكل يسكّر عيونه.',['02_night_start'],true).then(ok=>{
         status=ok?'':'ملفات الصوت ما اشتغلت على هالجوال، فاشتغل صوت الجوال بدلها. تأكد إن الجوال مش على الصامت وجرّب مرة ثانية.';
